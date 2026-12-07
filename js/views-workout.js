@@ -94,15 +94,20 @@
     const lastWeek = S.workouts.filter((w) => w.start >= Gym.addDays(ws, -7) && w.start < ws);
     const vol = (list) => list.reduce((a, w) => a + Gym.wVolume(w), 0);
     const vNow = vol(thisWeek), vLast = vol(lastWeek);
+    // Fairer Vergleich: angefangene Woche gegen denselben Zeitraum der Vorwoche (Mo bis heute)
+    const vLastSame = vol(lastWeek.filter((w) => w.start < Gym.addDays(now, -7)));
+    const today = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][new Date(now).getDay()];
     const goal = Math.max(1, S.settings.weeklyGoal || 3);
     const streak = Gym.weekStreak();
     const recent = Gym.sorted().reverse().slice(0, 3);
     const hello = (new Date().getHours() < 11 ? 'Guten Morgen' : new Date().getHours() < 18 ? 'Hallo' : 'Guten Abend') + (S.settings.name ? ', ' + S.settings.name : '');
 
     let delta = '';
-    if (vLast > 0 && vNow > 0) {
-      const p = Math.round(((vNow - vLast) / vLast) * 100);
-      delta = `<span class="delta ${p >= 0 ? 'up' : 'down'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p)} % zur Vorwoche</span>`;
+    if (vLastSame > 0 && vNow > 0) {
+      const p = Math.round(((vNow - vLastSame) / vLastSame) * 100);
+      const span = today === 'So' ? 'zur Vorwoche' : `zur Vorwoche bis ${today}`;
+      // Rückstand nicht rot: die Woche läuft noch, ein Training kann ihn aufholen
+      delta = `<span class="delta ${p >= 0 ? 'up' : ''}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p)} % ${span}</span>`;
     } else if (vLast > 0) delta = `<span class="delta">Vorwoche: ${esc(fmt.kg(vLast))}</span>`;
 
     const body = `

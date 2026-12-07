@@ -126,8 +126,21 @@
       </div>`;
     document.body.classList.add('modal-open');
     onModalClose = onClose || null;
+    fitModal();
     if (after) after(root.querySelector('.modal'));
   };
+  // iOS schiebt die Tastatur über die Seite, ohne sie zu verkleinern: Dialog auf den sichtbaren Bereich begrenzen
+  const fitModal = () => {
+    const back = document.querySelector('.modal-back'), vv = window.visualViewport;
+    if (!back || !vv) return;
+    back.style.top = vv.offsetTop + 'px';
+    back.style.height = vv.height + 'px';
+    back.style.bottom = 'auto';
+  };
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', fitModal);
+    window.visualViewport.addEventListener('scroll', fitModal);
+  }
   Gym.closeModal = () => {
     const root = document.getElementById('modal-root');
     if (!root.innerHTML) return;
