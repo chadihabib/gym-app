@@ -11,6 +11,7 @@
     gyms: [],       // [{ id, name }]
     exBound: {},    // Übung -> true/false: nur im selben Gym vergleichen (überschreibt die Vorgabe)
     exCoach: {},    // Übung -> { min, max, step }: eigener Wiederholungsbereich und Gewichtsschritt
+    stations: [],   // Geräte/Einstellungen je Übung und Gym: [{ id, exId, gymId, name, setting }]
     plan: null,     // freiwilliger Trainingsplan: { days, level, wave, slots: [{ type, load }], pos }
     customExercises: [],
     routines: null,
@@ -130,6 +131,45 @@
   // Filter, mit dem die Übung in diesem Training verglichen wird
   Gym.cmpGym = (ex, w) => (Gym.S.gyms.length && Gym.isGymBound(ex) ? w.gymId || null : undefined);
 
+  /* ---------- Stationen: verschiedene Geräte derselben Übung im selben Gym ---------- */
+  // Eine Station hat einen Namen (z. B. „Turm links“) und/oder eine Einstellung (z. B. „Sitz 4“).
+  // Erst ab zwei Stationen wird getrennt verglichen. Einträge ohne Angabe gehören zur ersten Station,
+  // also zu dem Gerät, das bisher benutzt wurde.
+  Gym.stationsOf = (exId, gymId) => (Gym.S.stations || []).filter((st) => st.exId === exId && (st.gymId || null) === (gymId || null));
+  Gym.stationLabel = (st, list) => st.name || `Station ${list.indexOf(st) + 1}`;
+  Gym.stationOf = (en, w) => {
+    const list = Gym.stationsOf(en.exId, w.gymId);
+    if (!list.length) return null;
+    return (en.stationId && list.find((st) => st.id === en.stationId)) || list[0];
+  };
+  // Vergleichsfilter für einen Eintrag: nur ab zwei Stationen, dann zählt nur dieselbe Station im selben Gym
+  Gym.cmpStation = (en, w) => {
+    if (!en || !en.exId || !w || Gym.stationsOf(en.exId, w.gymId).length < 2) return undefined;
+    return { gymId: w.gymId || null, id: Gym.stationOf(en, w).id };
+  };
+  // Zuletzt benutzte Station der Übung in diesem Gym (für die Vorauswahl im neuen Training)
+  Gym.lastStationId = (exId, w) => {
+    let best = null, bestEn = null;
+    for (const x of Gym.S.workouts) {
+      if (x.id === w.id || (x.gymId || null) !== (w.gymId || null) || (best && x.start < best.start)) continue;
+      const en = x.entries.find((e) => e.exId === exId);
+      if (en) { best = x; bestEn = en; }
+    }
+    const st = best ? Gym.stationOf(bestEn, best) : Gym.stationsOf(exId, w.gymId)[0];
+    return st ? st.id : null;
+  };
+  const stMatch = (f, en, w) => !f || ((w.gymId || null) === f.gymId && Gym.stationOf(en, w).id === f.id);
+
+  // Körpergewicht laut letztem Eintrag unter Körperwerte (für Übungen mit Zusatzgewicht oder Unterstützung)
+  Gym.BW_DEFAULT = 75;
+  Gym.bodyWeight = () => {
+    let best = null;
+    for (const b of Gym.S.body) if (b.weight > 0 && (!best || b.date > best.date)) best = b;
+    return best ? best.weight : null;
+  };
+  // Zusatzgewicht (+) oder Unterstützung (−) bei Körpergewichtsübungen als Text
+  Gym.bodyLoadText = (v) => (v > 0 ? `+${Gym.fmt.num(v, 2)} kg` : v < 0 ? `${Gym.fmt.num(-v, 2)} kg Unterstützung` : 'ohne Zusatzgewicht');
+
   // Spalten der Satz-Eingabe je Übungsart: [Feld, Kopfzeile]
   Gym.fields = (kind) => ({
     weight: [['w', 'kg'], ['r', 'Wdh.']],
@@ -147,21 +187,21 @@
   Gym.fmtSet = (ex, s) => {
     const n = Gym.fmt.num;
     if (ex.kind === 'weight') return `${n(s.w, 2)} kg × ${n(s.r, 0)}`;
-    if (ex.kind === 'body') return s.w ? `+${n(s.w, 2)} kg × ${n(s.r, 0)}` : `${n(s.r, 0)} Wdh.`;
+    if (ex.kind === 'body') return s.w ? `${s.w > 0 ? '+' : '−'}${n(Math.abs(s.w), 2)} kg × ${n(s.r, 0)}` : `${n(s.r, 0)} Wdh.`;
     if (ex.kind === 'time') return Gym.fmt.secs(s.r);
     return [s.w ? `${n(s.w, 2)} km` : '', s.r ? `${n(s.r, 0)} min` : ''].filter(Boolean).join(' · ');
   };
   Gym.fmtSetShort = (ex, s) => {
     const n = Gym.fmt.num;
     if (ex.kind === 'weight') return `${n(s.w, 2)} × ${n(s.r, 0)}`;
-    if (ex.kind === 'body') return s.w ? `+${n(s.w, 2)} × ${n(s.r, 0)}` : `${n(s.r, 0)} Wdh.`;
+    if (ex.kind === 'body') return s.w ? `${s.w > 0 ? '+' : '−'}${n(Math.abs(s.w), 2)} × ${n(s.r, 0)}` : `${n(s.r, 0)} Wdh.`;
     if (ex.kind === 'time') return `${n(s.r, 0)} s`;
     return [s.w ? `${n(s.w, 2)} km` : '', s.r ? `${n(s.r, 0)}'` : ''].filter(Boolean).join(' · ');
   };
 
   /* ---------- Kennzahlen ---------- */
   Gym.e1rm = (w, r) => (!w || !r ? 0 : r === 1 ? w : w * (1 + r / 30)); // Epley
-  Gym.setVol = (ex, s) => (ex.kind === 'weight' || ex.kind === 'body' ? (s.w || 0) * (s.r || 0) : 0);
+  Gym.setVol = (ex, s) => (ex.kind === 'weight' ? (s.w || 0) * (s.r || 0) : ex.kind === 'body' ? Math.max(0, s.w || 0) * (s.r || 0) : 0);
   Gym.wVolume = (w) => w.entries.reduce((a, en) => { const ex = Gym.ex(en.exId); return a + en.sets.reduce((b, s) => b + Gym.setVol(ex, s), 0); }, 0);
   Gym.wSets = (w) => w.entries.reduce((a, en) => a + en.sets.length, 0);
   Gym.wDur = (w) => Math.max(0, (w.end || Date.now()) - w.start);
@@ -175,7 +215,7 @@
         if (r > 0) { m.maxW = Math.max(m.maxW, w); m.e1rm = Math.max(m.e1rm, Gym.e1rm(w, r)); }
         m.vol += w * r;
       } else if (ex.kind === 'body') {
-        m.maxR = Math.max(m.maxR, r); m.totR += r; m.vol += w * r;
+        m.maxR = Math.max(m.maxR, r); m.totR += r; m.vol += Math.max(0, w) * r; // Unterstützung zählt nicht als Volumen
       } else if (ex.kind === 'time') {
         m.maxT = Math.max(m.maxT, r); m.totT += r;
       } else { m.dist += w; m.mins += r; }
@@ -215,28 +255,30 @@
 
   // Verlauf einer Übung: ein Eintrag pro Training, aufsteigend nach Datum
   // gymFilter: undefined = alle Gyms, null = ohne Gym, sonst Gym-ID
-  Gym.exerciseHistory = (exId, gymFilter) => {
+  // stFilter: nur Einträge derselben Station (Gym.cmpStation), sonst undefined
+  Gym.exerciseHistory = (exId, gymFilter, stFilter) => {
     const ex = Gym.ex(exId), out = [];
     for (const w of Gym.sorted()) {
       if (!Gym.inGym(w, gymFilter)) continue;
       const sets = [];
-      for (const en of w.entries) if (en.exId === exId) sets.push(...en.sets);
+      for (const en of w.entries) if (en.exId === exId && stMatch(stFilter, en, w)) sets.push(...en.sets);
       if (sets.length) out.push({ ts: w.start, wid: w.id, name: w.name, gymId: w.gymId || null, load: w.load || null, sets, m: Gym.sessionMetrics(ex, sets) });
     }
     return out;
   };
 
   // Sätze der Übung aus dem letzten Training vor `before`
-  Gym.lastSets = (exId, before, skipId, gymFilter) => {
+  Gym.lastSets = (exId, before, skipId, gymFilter, stFilter) => {
     let best = null;
+    const hit = (en, w) => en.exId === exId && stMatch(stFilter, en, w);
     for (const w of Gym.S.workouts) {
       if (w.id === skipId || w.start >= before || !Gym.inGym(w, gymFilter)) continue;
       if (best && w.start < best.start) continue;
-      if (w.entries.some((en) => en.exId === exId)) best = w;
+      if (w.entries.some((en) => hit(en, w))) best = w;
     }
     if (!best) return null;
     const sets = [];
-    for (const en of best.entries) if (en.exId === exId) sets.push(...en.sets);
+    for (const en of best.entries) if (hit(en, best)) sets.push(...en.sets);
     return sets;
   };
 
@@ -262,7 +304,9 @@
         const m = Gym.sessionMetrics(ex, en.sets);
         // Gymgebundene Übungen (Geräte, Kabel) zählen je Gym getrennt
         const scope = Gym.cmpGym(ex, w);
-        const bk = scope === undefined ? en.exId : en.exId + '|' + (scope || '');
+        let bk = scope === undefined ? en.exId : en.exId + '|' + (scope || '');
+        const sf = Gym.cmpStation(en, w); // ab zwei Stationen je Station getrennt
+        if (sf) bk = en.exId + '|' + (sf.gymId || '') + '#' + sf.id;
         const b = (best[bk] = best[bk] || {});
         let hit = false; // höchstens ein Rekord je Übung und Training (der erste, wichtigste)
         for (const key of Gym.PR_KEYS[ex.kind]) {
@@ -370,14 +414,26 @@
   Gym.coach = (ex, en, w) => {
     if (Gym.S.settings.coach === false) return null;
     if (ex.kind !== 'weight' && ex.kind !== 'body') return null;
-    const all = Gym.exerciseHistory(ex.id, Gym.cmpGym(ex, w)).filter((h) => h.wid !== w.id);
+    let all = Gym.exerciseHistory(ex.id, Gym.cmpGym(ex, w), Gym.cmpStation(en, w)).filter((h) => h.wid !== w.id);
     if (!all.length) return null;
+    // Körpergewichtsübung mit Zusatzgewicht (+) oder Unterstützung (−): gerechnet wird mit der Gesamtlast
+    // (Körpergewicht + Zusatz). So gehen Steigern und Entlasten auch bei Unterstützung in die richtige
+    // Richtung (Steigern = weniger Unterstützung). Am Ende wird wieder auf den Zusatz umgerechnet.
+    let shift = 0, bwNote = '';
+    if (ex.kind === 'body' && all[all.length - 1].sets.some((s) => s.w)) {
+      const bw = Gym.bodyWeight();
+      shift = bw || Gym.BW_DEFAULT;
+      if (!bw) bwNote = ` Gerechnet mit ${Gym.BW_DEFAULT} kg Körpergewicht. Trag dein Gewicht unter Körperwerte ein, dann wird der Vorschlag genauer.`;
+      all = all.map((h) => Object.assign({}, h, { orig: h, sets: h.sets.map((s) => Object.assign({}, s, { w: shift + (s.w || 0) })) }));
+    }
     // Schwerer oder leichter Tag laut Trainingsplan: Verglichen wird nur mit Trainings derselben Sorte,
     // weil zu 6 und zu 12 Wiederholungen verschiedene Gewichte gehören.
     const load = Gym.coachLoad(ex, en, w);
     let hist = load ? all.filter((h) => h.load === load) : all;
     const cfg = Gym.coachCfg(ex, en, all, load);
     const n = (v) => Gym.fmt.num(v, 2);
+    // Gewicht als Text: bei Körpergewichtsübungen der Zusatz (+5 kg) bzw. die Unterstützung
+    const L = (x) => (shift ? Gym.bodyLoadText(round2(x - shift)) : `${n(x)} kg`);
     const range = cfg.min === cfg.max ? `${cfg.min}` : `${cfg.min}–${cfg.max}`;
     // Standard: Jeder Satz ging ans Limit. Ist ein Satz als „nicht am Limit“ markiert (s.rir),
     // zählt die geschätzte Reserve mit: 1–2 übrig = +1, 3 oder mehr übrig = +3 Wiederholungen.
@@ -447,23 +503,24 @@
       // Hatten alle Sätze an der Obergrenze noch deutlich Reserve, gleich zwei Schritte
       const steps = work.every((s) => s.rir === 4 && s.r >= cfg.max) ? 2 : 1;
       kind = 'up'; weight = round2(W + steps * cfg.step);
+      const assist = shift ? round2(shift - weight) : 0;
       // Ziel je Satz: geschätzte Wiederholungen mit dem neuen Gewicht (Epley), höchstens die Obergrenze
       target = reps.map((r) => Math.max(1, Math.min(cfg.max, repsAt(Gym.e1rm(W, r), weight))));
-      text = `Steigern auf ${n(weight)} kg`;
-      why = `Der erste Satz hat ${need} oder mehr Wiederholungen erreicht und kein Satz lag unter ${cfg.min}. Mit ${n(weight)} kg sind laut Schätzung etwa ${target[0]} Wiederholungen im ersten Satz drin.`
+      text = assist > 0 ? `Unterstützung senken auf ${n(assist)} kg` : shift && assist === 0 ? 'Ohne Unterstützung' : `Steigern auf ${L(weight)}`;
+      why = `Der erste Satz hat ${need} oder mehr Wiederholungen erreicht und kein Satz lag unter ${cfg.min}. Mit ${L(weight)} sind laut Schätzung etwa ${target[0]} Wiederholungen im ersten Satz drin.`
         + (bigStep && target[0] >= cfg.min ? ` Weil der Schritt von ${n(cfg.step)} kg hier groß ist (+${rel} %), wurde erst bei ${need} statt ${cfg.max} Wiederholungen gesteigert. So bleibst du danach im Bereich.` : '')
         + (steps === 2 ? ' Weil du überall deutlich Reserve hattest, sind es gleich zwei Schritte.' : '') + stepTip;
       if (target[0] < cfg.min - 2) {
         // Der Sprung ist so groß, dass man weit unter den Bereich fiele: lieber einen kleineren Schritt
         kind = 'top'; weight = W; target = capped.slice();
         text = 'Gewichtsschritt zu groß';
-        why = `Du hast ${need} Wiederholungen erreicht. Mit ${n(W + cfg.step)} kg (+${rel} %) wären laut Schätzung nur etwa ${Math.max(1, repsAt(Gym.e1rm(W, reps[0]), W + cfg.step))} Wiederholungen drin, weit unter ${cfg.min}. Besser ein kleinerer Schritt (Zusatzscheibe, Zwischengewicht) – trag ihn unten als Gewichtsschritt ein. Gibt es keinen, stell einen breiteren Bereich ein (z. B. ${cfg.min}–20) oder steigere trotzdem und arbeite dich von unten hoch.`;
+        why = `Du hast ${need} Wiederholungen erreicht. Mit ${L(W + cfg.step)} (+${rel} %) wären laut Schätzung nur etwa ${Math.max(1, repsAt(Gym.e1rm(W, reps[0]), W + cfg.step))} Wiederholungen drin, weit unter ${cfg.min}. Besser ein kleinerer Schritt (Zusatzscheibe, Zwischengewicht) – trag ihn unten als Gewichtsschritt ein. Gibt es keinen, stell einen breiteren Bereich ein (z. B. ${cfg.min}–20) oder steigere trotzdem und arbeite dich von unten hoch.`;
       }
     } else if (allIn) {
       kind = 'rep'; target = plusOne();
-      text = `${n(W)} kg, eine Wiederholung mehr`;
+      text = `${L(W)}, eine Wiederholung mehr`;
       why = bigStep && reps[0] >= cfg.max
-        ? `Der erste Satz hat die ${cfg.max} erreicht. Der nächste Schritt von ${n(cfg.step)} kg ist aber groß (+${rel} %): Mit ${n(W + cfg.step)} kg wären die ${cfg.min} Wiederholungen noch nicht drin. Gesteigert wird deshalb bei ${need} Wiederholungen im ersten Satz.${stepTip}`
+        ? `Der erste Satz hat die ${cfg.max} erreicht. Der nächste Schritt von ${n(cfg.step)} kg ist aber groß (+${rel} %): Mit ${L(W + cfg.step)} wären die ${cfg.min} Wiederholungen noch nicht drin. Gesteigert wird deshalb bei ${need} Wiederholungen im ersten Satz.${stepTip}`
         : `Alle Sätze liegen im Bereich ${range}, der erste hat die ${need} aber noch nicht erreicht. Sobald er sie schafft, steigt das Gewicht.${bigStep ? ` (${need} statt ${cfg.max}, weil der Gewichtsschritt hier groß ist.)` : ''}`;
     } else {
       // Mindestens ein Satz unter dem Bereich. Entlastet wird nur, wenn schon der erste Satz
@@ -475,25 +532,28 @@
       // Nicht entlasten, solange der erste Satz besser wird (z. B. nach einem großen Gewichtssprung)
       const better = prevFirst && Gym.e1rm(W, reps[0]) > Gym.e1rm(prevTop, eff(prevFirst)) + 1e-9;
       if (reps[0] < cfg.min && prevMiss && !better) {
-        kind = 'down'; weight = round2(Math.max(cfg.step, Math.round((W * 0.9) / cfg.step) * cfg.step));
+        // Bei Körpergewichtsübungen auf den Schritt des Zusatzes runden, nicht der Gesamtlast
+        weight = shift ? shift + Math.round((W * 0.9 - shift) / cfg.step) * cfg.step : Math.round((W * 0.9) / cfg.step) * cfg.step;
+        kind = 'down'; weight = round2(Math.max(cfg.step, weight));
         target = reps.map(() => Math.round((cfg.min + cfg.max) / 2));
-        text = `Entlasten auf ${n(weight)} kg`;
+        text = shift && weight < shift ? `Mehr Unterstützung: ${n(shift - weight)} kg` : `Entlasten auf ${L(weight)}`;
         why = `Zweimal in Folge lag schon der erste Satz unter ${cfg.min} Wiederholungen. Mit etwa 10 % weniger Gewicht sauber neu aufbauen.`;
       } else {
         kind = 'hold'; target = capped.map((r) => Math.max(r, cfg.min));
-        text = `${n(W)} kg halten`;
+        text = `${L(W)} halten`;
         why = reps[0] < cfg.min
           ? `Der erste Satz lag unter ${cfg.min} Wiederholungen. Gleiches Gewicht, Ziel sind mindestens ${cfg.min}.`
           : `Der erste Satz passt, aber ein späterer Satz lag unter ${cfg.min} Wiederholungen. Gleiches Gewicht, bis alle Sätze im Bereich ${range} liegen.`;
       }
     }
     if (held) why += ' Eingerechnet ist, dass du nicht in jedem Satz am Limit warst.';
-    why += loadNote;
+    why += loadNote + bwNote;
     // Plan je Satz: Arbeitssätze bekommen das Ziel, leichtere Sätze bleiben wie beim letzten Mal
+    const back = (x) => (x == null || !shift ? x : round2(x - shift)); // Gesamtlast → Zusatz
     let wi = 0;
-    const plan = sets.map((s) => (isWork(s) ? { w: W ? weight : s.w, r: target[Math.min(wi++, target.length - 1)] } : { w: s.w, r: s.r }));
-    const rest = { w: W ? weight : null, r: target[target.length - 1] };
-    return { kind, weight, text, why, cfg, range, load, last, planAt: (i) => plan[i] || rest };
+    const plan = sets.map((s) => (isWork(s) ? { w: back(W ? weight : s.w), r: target[Math.min(wi++, target.length - 1)] } : { w: back(s.w), r: s.r }));
+    const rest = { w: W ? back(weight) : null, r: target[target.length - 1] };
+    return { kind, weight: back(weight), text, why, cfg, range, load, last: last.orig || last, planAt: (i) => plan[i] || rest };
   };
 
   /* ---------- Stillstand und Rückgang erkennen ---------- */
@@ -520,7 +580,7 @@
     if (ex.kind !== 'weight' && ex.kind !== 'body') return null;
     const now = w && w.start ? Math.max(w.start, Date.now()) : Date.now();
     const load = en ? Gym.coachLoad(ex, en, w) : null;
-    let hist = Gym.exerciseHistory(ex.id, Gym.cmpGym(ex, w || {})).filter((h) => (!w || h.wid !== w.id) && h.ts >= now - 42 * 86400000);
+    let hist = Gym.exerciseHistory(ex.id, Gym.cmpGym(ex, w || {}), Gym.cmpStation(en, w)).filter((h) => (!w || h.wid !== w.id) && h.ts >= now - 42 * 86400000);
     if (load) hist = hist.filter((h) => h.load === load);
     if (hist.length < 4) return null;
     for (let i = 0; i < hist.length; i++) {
@@ -528,18 +588,21 @@
       if (next - hist[i].ts > 14 * 86400000) return null;
     }
     const eff = (s) => s.r + (s.rir === 4 ? 3 : s.rir === 2 ? 1 : 0);
+    // Körpergewichtsübungen: nur Wiederholungen. Kommt Zusatzgewicht oder Unterstützung vor,
+    // wird mit der Gesamtlast (Körpergewicht + Zusatz) verglichen.
+    const shift = ex.kind === 'body' && hist.some((h) => h.sets.some((s) => s.w)) ? Gym.bodyWeight() || Gym.BW_DEFAULT : 0;
     const val = (h) => {
       const sets = h.sets.filter((s) => s.r > 0);
       if (!sets.length) return 0;
       const W = Math.max(...sets.map((s) => s.w || 0));
       const first = sets.find((s) => (s.w || 0) === W);
-      if (ex.kind === 'body') return W ? 0 : eff(first); // mit Zusatzgewicht fehlt das Körpergewicht
+      if (ex.kind === 'body') return shift ? Gym.e1rm(shift + W, eff(first)) : eff(first);
       return Gym.e1rm(W, eff(first));
     };
     const v = hist.map(val);
     if (v.some((x) => !(x > 0))) return null;
     const k = v.length, recent = Math.max(v[k - 1], v[k - 2]), before = Math.max(v[k - 3], v[k - 4]), best = Math.max(...v);
-    const phase = Gym.phase(), unit = ex.kind === 'body' ? 'Wiederholungen' : 'geschätztes 1RM';
+    const phase = Gym.phase(), unit = ex.kind === 'body' && !shift ? 'Wiederholungen' : 'geschätztes 1RM';
     if (recent < best * 0.95) {
       return { kind: 'drop', phase, n: k, pct: Math.round((1 - recent / best) * 100),
         text: 'Leistung gesunken',
@@ -721,7 +784,7 @@
       if (ex.kind !== 'weight' && ex.kind !== 'body') continue;
       const sets = en.sets.filter((s) => s.r > 0 && (!onlyDone || s.done));
       const top = ex.kind === 'weight' ? Math.max(0, ...sets.map((s) => s.w || 0)) : 0;
-      const n = sets.filter((s) => (s.w || 0) >= top * 0.6).length;
+      const n = ex.kind === 'body' ? sets.length : sets.filter((s) => (s.w || 0) >= top * 0.6).length;
       if (!n) continue;
       const part = Gym.part(ex);
       out[part] = (out[part] || 0) + n;

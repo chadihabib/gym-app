@@ -178,7 +178,7 @@
   const setStr = (ex, s) => {
     let t;
     if (ex.kind === 'weight') t = `${n(s.w)}×${n(s.r, 0)}`;
-    else if (ex.kind === 'body') t = s.w ? `KG+${n(s.w)}×${n(s.r, 0)}` : `KG×${n(s.r, 0)}`;
+    else if (ex.kind === 'body') t = s.w ? `KG${s.w > 0 ? '+' : '−'}${n(Math.abs(s.w))}×${n(s.r, 0)}` : `KG×${n(s.r, 0)}`; // KG−20 = 20 kg Unterstützung
     else if (ex.kind === 'time') t = `${n(s.r, 0)} s`;
     else t = [s.w ? `${n(s.w)} km` : '', s.r ? `${n(s.r, 0)} min` : ''].filter(Boolean).join(' ');
     return t + (s.rir === 4 ? '++' : s.rir === 2 ? '+' : '');
@@ -208,7 +208,7 @@
     const L = [];
 
     L.push(`# Trainingsdaten aus der Gym App (Stand ${day(now)})`);
-    L.push('Format der Sätze: Gewicht in kg × Wiederholungen. KG = Körpergewicht (KG+10 = mit 10 kg Zusatzgewicht). Jeder Satz war am Limit, außer markiert: + = 1–2 Wiederholungen Reserve, ++ = 3 oder mehr Reserve. Dezimalzahlen mit Komma.');
+    L.push('Format der Sätze: Gewicht in kg × Wiederholungen. KG = Körpergewicht (KG+10 = mit 10 kg Zusatzgewicht, KG−20 = mit 20 kg Unterstützung, z. B. an der Klimmzugmaschine). Jeder Satz war am Limit, außer markiert: + = 1–2 Wiederholungen Reserve, ++ = 3 oder mehr Reserve. Dezimalzahlen mit Komma.');
 
     /* Einstellungen */
     L.push('', '## Einstellungen');

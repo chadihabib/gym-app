@@ -260,8 +260,17 @@
     const fields = Gym.fields(ex.kind);
     const before = mode === 'live' ? Date.now() : w.start;
     const gf = Gym.cmpGym(ex, w);
-    const last = Gym.lastSets(en.exId, before, w.id, gf);
-    const firstHere = !last && gf && Gym.lastSets(en.exId, before, w.id);
+    // Stationen: ab zwei Stationen die zuletzt benutzte vorwählen (auch nach einem Gym-Wechsel)
+    const stations = Gym.stationsOf(en.exId, w.gymId);
+    if (mode === 'live' && stations.length > 1 && !stations.some((st) => st.id === en.stationId)) en.stationId = Gym.lastStationId(en.exId, w);
+    const station = Gym.stationOf(en, w), sf = Gym.cmpStation(en, w);
+    const last = Gym.lastSets(en.exId, before, w.id, gf, sf);
+    const firstHere = !last && (gf !== undefined || sf) && Gym.lastSets(en.exId, before, w.id);
+    // Körpergewicht: Zusatzgewicht (+kg) oder Unterstützung (−kg), umschaltbar über die Spaltenüberschrift
+    if (ex.kind === 'body' && en.assist == null) en.assist = en.sets.some((s) => s.w < 0) || !!(last && last.some((s) => s.w < 0));
+    const assist = ex.kind === 'body' && en.assist;
+    const shown = (f, v) => (assist && f === 'w' && v != null ? Math.abs(v) : v);
+    const stParts = station ? [stations.length > 1 ? Gym.stationLabel(station, stations) : '', station.setting ? 'Einstellung: ' + station.setting : ''].filter(Boolean) : [];
     const coach = mode === 'live' ? Gym.coach(ex, en, w) : null;
     const coachIcon = coach ? { up: icon.up, down: icon.down, top: icon.check }[coach.kind] || icon.right : '';
     // Stillstand oder Rückgang: nur im laufenden Training, nicht wenn ohnehin gerade gesteigert wird
@@ -273,7 +282,7 @@
           ? `<button class="set-n ${s.rir ? 'res' : ''}" data-act="setEffort" data-e="${ei}" data-s="${si}" aria-label="Satz ${si + 1}${s.rir ? ', nicht am Limit' : ''}. Antippen, um die Anstrengung anzugeben">${si + 1}${s.rir ? '<i>+</i>' : ''}</button>`
           : `<span class="set-n">${si + 1}</span>`}
         <span class="set-prev">${last && last[si] ? esc(Gym.fmtSetShort(ex, last[si])) : '–'}</span>
-        ${fields.map(([f, label]) => `<input class="set-in" type="text" inputmode="decimal" autocomplete="off" data-input="setField" data-e="${ei}" data-s="${si}" data-f="${f}" value="${esc(fmt.input(s[f]))}" placeholder="${esc(fmt.input(h[f]))}" aria-label="Satz ${si + 1}: ${esc(label)}">`).join('')}
+        ${fields.map(([f, label]) => `<input class="set-in" type="text" inputmode="decimal" autocomplete="off" data-input="setField" data-e="${ei}" data-s="${si}" data-f="${f}" value="${esc(fmt.input(shown(f, s[f])))}" placeholder="${esc(fmt.input(shown(f, h[f])))}" aria-label="Satz ${si + 1}: ${esc(assist && f === 'w' ? 'Unterstützung in kg' : label)}">`).join('')}
         ${mode === 'live' ? `<button class="set-check" data-act="setDone" data-e="${ei}" data-s="${si}" aria-pressed="${s.done ? 'true' : 'false'}" aria-label="Satz ${si + 1} abhaken">${icon.check}</button>` : ''}
       </div>`;
     }).join('');
@@ -281,10 +290,13 @@
       <div class="entry-head">
         <div class="li-main">
           <a class="entry-name" href="#/exercise/${esc(ex.id)}">${esc(ex.name)}</a>
-          <small>${esc(ex.muscle)}${en.target ? ' · Ziel: ' + esc(en.target) + (/^[\d\s–-]+$/.test(en.target) ? ' Wdh.' : '') : ''}${firstHere ? ' · erstes Mal in diesem Gym' : ''}</small>
+          <small>${esc(ex.muscle)}${en.target ? ' · Ziel: ' + esc(en.target) + (/^[\d\s–-]+$/.test(en.target) ? ' Wdh.' : '') : ''}${firstHere ? (sf ? ' · erstes Mal an dieser Station' : ' · erstes Mal in diesem Gym') : ''}</small>
         </div>
         <button class="icon-btn sm" data-act="entryMenu" data-e="${ei}" aria-label="Optionen für ${esc(ex.name)}">${icon.more}</button>
       </div>
+      ${stParts.length ? `<button class="station-line" data-act="stationMenu" data-e="${ei}" aria-label="Station und Einstellung: ${esc(stParts.join(', '))}. Antippen zum Wechseln oder Ändern">
+        ${icon.pin}<span class="coach-text">${stations.length > 1 ? `<strong>${esc(stParts[0])}</strong>${stParts[1] ? ' · ' + esc(stParts[1]) : ''}` : esc(stParts[0])}</span>${stations.length > 1 ? `<span class="station-sw">wechseln</span>` : ''}
+      </button>` : ''}
       ${coach ? `<button class="coach-line ${coach.kind}" data-act="coachInfo" data-e="${ei}" aria-label="Vorschlag: ${esc(coach.text)}. Antippen für Erklärung und Einstellungen">
         ${coachIcon}<span class="coach-text"><strong>${esc(coach.text)}</strong> · Ziel ${esc(coach.range)} Wdh.</span>${icon.right}
       </button>` : ''}
@@ -293,7 +305,9 @@
       </button>` : ''}
       <div class="set-row set-head">
         <span class="set-n">Satz</span><span class="set-prev">Zuletzt</span>
-        ${fields.map(([, label]) => `<span class="set-col">${esc(label)}</span>`).join('')}
+        ${fields.map(([f, label]) => (ex.kind === 'body' && f === 'w'
+          ? `<button class="set-col sign-tg" data-act="assistToggle" data-e="${ei}" aria-label="${assist ? 'Unterstützung in kg, antippen für Zusatzgewicht' : 'Zusatzgewicht in kg, antippen für Unterstützung (z. B. Klimmzugmaschine)'}">${assist ? '−kg' : '+kg'}</button>`
+          : `<span class="set-col">${esc(label)}</span>`)).join('')}
         ${mode === 'live' ? '<span class="set-ck"></span>' : ''}
       </div>
       ${rows}
@@ -357,7 +371,7 @@
 
   // Übung ans Training anhängen; Satzzahl wie beim letzten Mal
   const addEntry = (c, exId, n) => {
-    const last = Gym.lastSets(exId, Date.now(), c.w.id, Gym.cmpGym(Gym.ex(exId), c.w));
+    const last = Gym.lastSets(exId, Date.now(), c.w.id, Gym.cmpGym(Gym.ex(exId), c.w), Gym.cmpStation({ exId, stationId: Gym.lastStationId(exId, c.w) }, c.w));
     const count = n || (last ? Math.min(6, Math.max(1, last.length)) : 3);
     c.w.entries.push({ id: Gym.uid(), exId, sets: Array.from({ length: count }, () => ({ w: null, r: null, done: false })) });
   };
@@ -376,16 +390,93 @@
   };
 
   Gym.act.setField = (el) => {
-    const s = cur.w.entries[+el.dataset.e].sets[+el.dataset.s];
-    s[el.dataset.f] = Gym.parseNum(el.value);
+    const en = cur.w.entries[+el.dataset.e], s = en.sets[+el.dataset.s];
+    const v = Gym.parseNum(el.value);
+    // Unterstützung wird positiv eingetippt und negativ gespeichert (Handy-Zahlenfeld hat kein Minus)
+    s[el.dataset.f] = en.assist && el.dataset.f === 'w' && v ? -v : v;
     persist();
+  };
+  Gym.act.assistToggle = (el) => {
+    const en = cur.w.entries[+el.dataset.e];
+    en.assist = !en.assist;
+    for (const s of en.sets) if (s.w) s.w = en.assist ? -Math.abs(s.w) : Math.abs(s.w);
+    persist(); Gym.render();
+    Gym.toast(en.assist ? 'Unterstützung: Die kg helfen dir (z. B. Klimmzugmaschine)' : 'Zusatzgewicht: Die kg kommen dazu (z. B. Gewichtsgürtel)');
+  };
+
+  /* ---------- Station und Einstellung je Übung und Gym ---------- */
+  Gym.act.stationMenu = (el) => {
+    const c = cur, ei = +el.dataset.e, en = c.w.entries[ei], ex = Gym.ex(en.exId);
+    const list = Gym.stationsOf(en.exId, c.w.gymId);
+    if (!list.length) return stationForm(c, en, null);
+    const now = Gym.stationOf(en, c.w);
+    Gym.act.stationChoose = (b) => {
+      en.stationId = b.dataset.id;
+      if (c.mode === 'live') Gym.save();
+      Gym.closeModal(); Gym.render();
+    };
+    Gym.act.stationEdit = (b) => stationForm(c, en, list.find((st) => st.id === b.dataset.id));
+    Gym.act.stationNew = () => stationForm(c, en, null);
+    const row = (st) => {
+      const main = `<span class="li-main">${esc(Gym.stationLabel(st, list))}${st.setting ? `<small>Einstellung: ${esc(st.setting)}</small>` : ''}</span>`;
+      return list.length > 1
+        ? `<div class="st-row"><button class="list-item" data-act="stationChoose" data-id="${esc(st.id)}">${icon.pin}${main}${now === st ? icon.check : ''}</button><button class="icon-btn" data-act="stationEdit" data-id="${esc(st.id)}" aria-label="${esc(Gym.stationLabel(st, list))} bearbeiten">${icon.edit}</button></div>`
+        : `<button class="list-item" data-act="stationEdit" data-id="${esc(st.id)}">${icon.pin}${main}${icon.edit}</button>`;
+    };
+    Gym.modal({
+      title: ex.name,
+      body: `<p class="muted small">${list.length > 1 ? 'Wähle das Gerät, an dem du heute trainierst' : 'Einstellung am Gerät'}${c.w.gymId ? ' in ' + esc(Gym.gymName(c.w.gymId)) : ''}.${list.length > 1 ? ' Gewichte werden je Station getrennt verglichen.' : ''}</p>
+        <div class="menu">
+          ${list.map(row).join('')}
+          <button class="list-item" data-act="stationNew">${icon.plus}<span class="li-main">${list.length > 1 ? 'Weitere Station' : 'Zweite Station anlegen'}<small>Anderes Gerät für diese Übung hier, z. B. ein zweiter Kabelturm, an dem sich die Gewichte nicht vergleichen lassen</small></span></button>
+        </div>`,
+    });
+  };
+  // Station anlegen oder bearbeiten. Die erste Station ist das bisher benutzte Gerät.
+  const stationForm = (c, en, st) => {
+    const S = Gym.S, w = c.w, ex = Gym.ex(en.exId), list = Gym.stationsOf(en.exId, w.gymId);
+    const first = !st && !list.length, second = !st && list.length === 1;
+    const done = () => { Gym.recomputePRs(); Gym.save(); Gym.closeModal(); Gym.render(); };
+    Gym.act.stationSave = (form) => {
+      const name = form.elements.name.value.trim(), setting = form.elements.setting.value.trim();
+      if (!name && !setting) return Gym.toast('Bitte eine Einstellung oder einen Namen eingeben');
+      if (st) { st.name = name; st.setting = setting; }
+      else {
+        const nu = { id: 's-' + Gym.uid(), exId: en.exId, gymId: w.gymId || null, name, setting };
+        S.stations.push(nu);
+        if (!first) en.stationId = nu.id; // eine neue zweite Station ist meist das Gerät von heute
+      }
+      done();
+    };
+    Gym.act.stationDel = async () => {
+      const ok = await Gym.confirm('Station löschen?', 'Trainings an dieser Station zählen danach zur ersten Station. Die Trainings selbst bleiben erhalten.', 'Löschen', true);
+      if (!ok) return;
+      S.stations = S.stations.filter((x) => x !== st);
+      if (en.stationId === st.id) delete en.stationId;
+      done();
+    };
+    const label = st ? Gym.stationLabel(st, list) : '';
+    const nameIn = `<label>Name<input name="name" maxlength="30" value="${esc(st ? st.name : '')}" placeholder="z. B. Turm links" autocomplete="off"></label>`;
+    Gym.modal({
+      title: st ? label + ' bearbeiten' : first ? 'Einstellung: ' + ex.name : 'Neue Station',
+      body: `<form data-submit="stationSave" class="form">
+        ${first ? '<p class="muted small">Zum Beispiel Sitzhöhe, Polster oder Griff. Die Einstellung steht danach in diesem Gym bei jedem Training über den Sätzen.</p>' : ''}
+        ${second ? `<p class="muted small">Für ein zweites Gerät dieser Übung in diesem Gym. Gewichtsvorschläge, „Zuletzt“ und Rekorde zählen dann je Station. Deine bisherigen Trainings gehören zu „${esc(Gym.stationLabel(list[0], list))}“.</p>` : ''}
+        ${first ? '' : nameIn}
+        <label>Einstellung${first ? '' : ' (optional)'}<input name="setting" maxlength="60" value="${esc(st ? st.setting || '' : '')}" placeholder="z. B. Sitz Stufe 4, Polster 3" autocomplete="off"></label>
+        ${first ? nameIn.replace('>Name<', '>Name (optional, für mehrere Geräte)<') : ''}
+        <button class="btn primary block">Speichern</button>
+      </form>
+      ${st ? '<button class="btn ghost danger block" data-act="stationDel">Station löschen</button>' : ''}`,
+      after: (m) => { const i = m.querySelector('input:not([type=hidden])'); if (i) i.focus(); },
+    });
   };
   Gym.act.setDone = (el) => {
     const w = cur.w, ei = +el.dataset.e, si = +el.dataset.s;
     const en = w.entries[ei], s = en.sets[si], ex = Gym.ex(en.exId);
     if (s.done) s.done = false;
     else {
-      const h = hint(en, si, Gym.lastSets(en.exId, Date.now(), w.id, Gym.cmpGym(ex, w)), Gym.coach(ex, en, w));
+      const h = hint(en, si, Gym.lastSets(en.exId, Date.now(), w.id, Gym.cmpGym(ex, w), Gym.cmpStation(en, w)), Gym.coach(ex, en, w));
       for (const [f] of Gym.fields(ex.kind)) if (s[f] == null && h[f] != null) s[f] = h[f];
       if (!Gym.setValid(ex, s)) {
         Gym.toast('Bitte erst die Werte eintragen');
@@ -420,6 +511,7 @@
         ${ei > 0 ? `<button class="list-item" data-act="entryMove" data-e="${ei}" data-d="-1">${icon.up}<span class="li-main">Nach oben</span></button>` : ''}
         ${ei < n - 1 ? `<button class="list-item" data-act="entryMove" data-e="${ei}" data-d="1">${icon.down}<span class="li-main">Nach unten</span></button>` : ''}
         ${ei < n - 1 ? `<button class="list-item" data-act="entryLater" data-e="${ei}">${icon.history}<span class="li-main">Später machen<small>Ans Ende schieben, z. B. wenn das Gerät belegt ist</small></span></button>` : ''}
+        <button class="list-item" data-act="stationMenu" data-e="${ei}">${icon.pin}<span class="li-main">Station / Einstellung<small>z. B. Sitz Stufe 4 oder ein zweiter Kabelturm</small></span></button>
         <button class="list-item" data-act="entryReplace" data-e="${ei}">${icon.repeat}<span class="li-main">Übung tauschen<small>Zeigt zuerst Übungen für ${esc(Gym.ex(w.entries[ei].exId).muscle)}</small></span></button>
         <a class="list-item" href="#/exercise/${esc(w.entries[ei].exId)}">${icon.chart}<span class="li-main">Verlauf der Übung ansehen</span></a>
         <button class="list-item danger" data-act="entryRemove" data-e="${ei}">${icon.trash}<span class="li-main">Übung entfernen</span></button>
@@ -441,7 +533,7 @@
   Gym.act.entryReplace = (el) => {
     const c = cur, en = c.w.entries[+el.dataset.e];
     Gym.pickExercise((exId) => {
-      en.exId = exId; en.target = '';
+      en.exId = exId; en.target = ''; delete en.stationId; delete en.assist;
       en.sets = en.sets.map(() => ({ w: null, r: null, done: false }));
       if (c.mode === 'live') Gym.save();
       Gym.render();

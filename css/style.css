@@ -189,6 +189,14 @@ button.set-n.res { background: var(--accent-wash); color: var(--accent); }
 .coach-line .ic:last-child { color: var(--muted); }
 .coach-text { flex: 1; min-width: 0; color: var(--text-2); }
 .coach-text strong { color: var(--text); font-weight: 650; }
+/* Station und Einstellung (nur wenn angelegt) */
+.station-line { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; margin-bottom: 6px; padding: 4px 8px 4px 10px; border: 1px dashed var(--border); border-radius: 10px; background: transparent; color: var(--text); text-align: left; font-size: 13.5px; }
+.station-line .ic { width: 16px; height: 16px; color: var(--muted); }
+.station-sw { font-size: 12.5px; font-weight: 600; color: var(--accent); }
+.st-row { display: flex; align-items: center; gap: 4px; }
+.st-row .list-item { flex: 1; min-width: 0; }
+/* Umschalter Zusatzgewicht / Unterstützung in der Spaltenüberschrift */
+button.sign-tg { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); text-transform: none; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
 .coach-box { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 12px; background: var(--accent-wash); }
 .coach-box strong { font-size: 16px; }
 .coach-box p { color: var(--text-2); }
